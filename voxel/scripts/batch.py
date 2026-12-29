@@ -1,9 +1,9 @@
 """
 batch.py -- headless batch: every room.vox -> a downloadable .blend.
 
-The .blend is the deliverable. STL and the printability report are opt-in
-side outputs (`--stl`), because printing is a secondary use of the same
-geometry.
+The .blend is the deliverable. Everything to do with printing (STL, watertight
+checks, base plate, bed layout) lives in printable.py, and is only imported when
+`--stl` is used.
 
     blender -b --factory-startup -P batch.py -- out/ --zip
     blender -b --factory-startup -P batch.py -- out/ --stl --print-size 180
@@ -24,8 +24,6 @@ non-zero exit code for a build system.
 import argparse
 import json
 import os
-import shutil
-import struct
 import sys
 import time
 import zipfile
@@ -35,13 +33,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hashlib
 import math
 
-import bmesh
 import bpy
 from mathutils import Vector
 
+import printable as pr
 import vox_stylize as vs
-
-NEIGHBOURS = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
 
 
 def extent(v):
@@ -53,146 +49,6 @@ def extent(v):
 def clean_name(n):
     n = "".join(ch if ch.isalnum() or ch in " -_." else "_" for ch in (n or "thing"))
     return n.strip()[:60] or "thing"
-
-
-# ---------------------------------------------------------------------------
-# voxel-space surgery (all integer, all deterministic)
-# ---------------------------------------------------------------------------
-
-
-def voxel_components(vox):
-    """6-connected bodies, largest first, ties broken by min coordinate."""
-    seen = set()
-    out = []
-    for start in sorted(vox):
-        if start in seen:
-            continue
-        stack = [start]
-        seen.add(start)
-        cells = []
-        while stack:
-            p = stack.pop()
-            cells.append(p)
-            for d in NEIGHBOURS:
-                q = (p[0] + d[0], p[1] + d[1], p[2] + d[2])
-                if q in vox and q not in seen:
-                    seen.add(q)
-                    stack.append(q)
-        out.append(sorted(cells))
-    out.sort(key=lambda c: (-len(c), c[0]))
-    return out
-
-
-def add_base_plate(vox, thickness, pad=0):
-    """Slab under the whole footprint. Gives every body that reaches the
-    bottom a shared base, which is what makes a scene print as one piece."""
-    xs = [p[0] for p in vox]
-    ys = [p[1] for p in vox]
-    z0 = min(p[2] for p in vox)
-    rgb = vox[min(vox)]
-    for z in range(z0 - thickness, z0):
-        for x in range(min(xs) - pad, max(xs) + 1 + pad):
-            for y in range(min(ys) - pad, max(ys) + 1 + pad):
-                vox[(x, y, z)] = rgb
-    return thickness * (max(xs) - min(xs) + 1 + 2 * pad) * (max(ys) - min(ys) + 1 + 2 * pad)
-
-
-def drop_to_floor(vox):
-    """Lower each body so it rests on the lowest z, keeping the X/Y layout.
-    A room's furniture is exported floating (the editor's floor is not model
-    geometry), so without this nothing touches the bed."""
-    z0 = min(p[2] for p in vox)
-    moved = 0
-    for cells in voxel_components(vox):
-        dz = z0 - cells[0][2]
-        if dz == 0:
-            continue
-        moved += 1
-        for (x, y, z) in cells:
-            vox[(x, y, z - dz)] = vox.pop((x, y, z))
-    return moved
-
-
-# ---------------------------------------------------------------------------
-# printability measurement
-# ---------------------------------------------------------------------------
-
-
-def _nonmanifold_verts(bm):
-    """A vertex is manifold when the faces around it form one fan. Two voxels
-    touching only at a corner break this and most slicers reject the mesh."""
-    bad = 0
-    for v in bm.verts:
-        faces = list(v.link_faces)
-        if len(faces) < 2:
-            continue
-        parent = {f.index: f.index for f in faces}
-
-        def find(a):
-            while parent[a] != a:
-                parent[a] = parent[parent[a]]
-                a = parent[a]
-            return a
-
-        for e in v.link_edges:
-            lf = e.link_faces
-            for i in range(1, len(lf)):
-                ra, rb = find(lf[0].index), find(lf[i].index)
-                if ra != rb:
-                    parent[rb] = ra
-        if len({find(f.index) for f in faces}) > 1:
-            bad += 1
-    return bad
-
-
-def _islands(bm):
-    seen = set()
-    count = 0
-    for f in bm.faces:
-        if f.index in seen:
-            continue
-        count += 1
-        stack = [f]
-        seen.add(f.index)
-        while stack:
-            cur = stack.pop()
-            for e in cur.edges:
-                for nf in e.link_faces:
-                    if nf.index not in seen:
-                        seen.add(nf.index)
-                        stack.append(nf)
-    return count
-
-
-def mesh_stats(mesh):
-    bm = bmesh.new()
-    bm.from_mesh(mesh)
-    bm.faces.ensure_lookup_table()
-    boundary = sum(1 for e in bm.edges if e.is_boundary)
-    nm_edges = sum(1 for e in bm.edges if not e.is_manifold)
-    nm_verts = _nonmanifold_verts(bm)
-    volume = bm.calc_volume(signed=True)
-    islands = _islands(bm)
-    tris = sum(len(f.verts) - 2 for f in bm.faces)
-    co = [v.co for v in bm.verts]
-    dims = (max(c.x for c in co) - min(c.x for c in co),
-            max(c.y for c in co) - min(c.y for c in co),
-            max(c.z for c in co) - min(c.z for c in co))
-    zmin = min(c.z for c in co)
-    bm.free()
-    return {
-        "verts": len(mesh.vertices),
-        "faces": len(mesh.polygons),
-        "triangles": tris,
-        "boundary_edges": boundary,
-        "nonmanifold_edges": nm_edges,
-        "nonmanifold_verts": nm_verts,
-        "bodies": islands,
-        "volume_mm3": round(volume, 2),
-        "size_mm": [round(d, 2) for d in dims],
-        "z_min_mm": round(zmin, 3),
-        "watertight": boundary == 0 and nm_edges == 0 and nm_verts == 0,
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -302,14 +158,6 @@ def load_things(room_dir, rt):
     return out
 
 
-def _quick_health(mesh):
-    bm = bmesh.new()
-    bm.from_mesh(mesh)
-    bad = sum(1 for e in bm.edges if e.is_boundary or not e.is_manifold)
-    bm.free()
-    return bad
-
-
 def convert_things(args, room_dir, out_dir, name, rt, room_vox):
     t0 = time.time()
     things = load_things(room_dir, rt)
@@ -385,7 +233,7 @@ def convert_things(args, room_dir, out_dir, name, rt, room_vox):
             bpy.ops.object.modifier_apply(modifier=m.name)
 
     tris = sum(len(o.data.polygons) for o in objs)
-    leaky = [o.name for o in objs if _quick_health(o.data)]
+    leaky = [o.name for o in objs if pr.quick_health(o.data)]
     merged, _ = vs.collect_voxels(vs.read_vox(room_vox)) if room_vox else ({}, 0)
 
     def _norm0(v):
@@ -438,15 +286,9 @@ def convert_things(args, room_dir, out_dir, name, rt, room_vox):
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(room_out, "room.blend"))
 
     if args.stl:
-        os.makedirs(os.path.join(room_out, "parts"), exist_ok=True)
         for o in objs:
-            bpy.ops.object.select_all(action="DESELECT")
-            o.select_set(True)
-            bpy.context.view_layer.objects.active = o
-            bpy.ops.wm.stl_export(
-                filepath=os.path.join(room_out, "parts",
-                                      "%s.stl" % clean_name(o.name)),
-                export_selected_objects=True, global_scale=1.0)
+            pr.export_stl(os.path.join(room_out, "parts",
+                                       "%s.stl" % clean_name(o.name)), [o])
         stats["parts_exported"] = len(objs)
 
     with open(os.path.join(room_out, "room.json"), "w") as fh:
@@ -473,15 +315,15 @@ def convert(args, vox_path, out_dir, name):
     else:
         repaired = 0
 
-    bodies_before = len(voxel_components(vox))
-    dropped_to_floor = drop_to_floor(vox) if args.drop_to_floor else 0
+    bodies_before = len(pr.voxel_components(vox))
+    dropped_to_floor = pr.drop_to_floor(vox) if args.drop_to_floor else 0
 
     print_size = args.print_size or (180.0 if args.stl else 0.0)
     ext = extent(vox)
     scale = print_size / max(ext) if print_size else args.scale
     plate_voxels = 0
     if args.base_plate > 0:
-        plate_voxels = add_base_plate(vox, max(1, int(round(args.base_plate / scale))))
+        plate_voxels = pr.add_base_plate(vox, max(1, int(round(args.base_plate / scale))))
         ext = extent(vox)                 # plate changes Z, so re-fit the scale
         scale = print_size / max(ext) if print_size else args.scale
 
@@ -501,7 +343,7 @@ def convert(args, vox_path, out_dir, name):
     for m in list(obj.modifiers):
         bpy.ops.object.modifier_apply(modifier=m.name)
 
-    stats = mesh_stats(obj.data)
+    stats = pr.mesh_stats(obj.data)
     stats["voxels"] = len(vox)
     stats["units_per_voxel"] = round(scale, 5)
     stats["voxel_mm"] = round(scale, 4) if print_size else None
@@ -516,18 +358,8 @@ def convert(args, vox_path, out_dir, name):
     stats["content_hash"] = vs.mesh_hash(obj.data)
     stats["seconds"] = round(time.time() - t0, 2)
 
-    reasons = []
-    if not stats["watertight"]:
-        reasons.append("not watertight")
-    if stats["volume_mm3"] <= 0:
-        reasons.append("inverted normals")
-    if stats["voxel_mm"] and stats["voxel_mm"] < args.min_voxel_mm:
-        reasons.append("voxel %.3fmm below %.2fmm minimum"
-                       % (stats["voxel_mm"], args.min_voxel_mm))
-    if stats["bodies"] > 1 and not args.split_parts:
-        reasons.append("%d separate bodies" % stats["bodies"])
-    stats["printable"] = not reasons
-    stats["blockers"] = reasons
+    stats["blockers"] = pr.print_blockers(stats, args.min_voxel_mm, args.split_parts)
+    stats["printable"] = not stats["blockers"]
 
     room_dir = os.path.join(out_dir, name)
     os.makedirs(room_dir, exist_ok=True)
@@ -538,23 +370,10 @@ def convert(args, vox_path, out_dir, name):
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(room_dir, "room.blend"))
 
     if args.stl and args.split_parts and stats["bodies"] > 1:
-        parts_dir = os.path.join(room_dir, "parts")
-        os.makedirs(parts_dir, exist_ok=True)
-        bpy.ops.mesh.separate(type="LOOSE")
-        for i, part in enumerate(sorted(bpy.context.selected_objects, key=lambda o: o.name)):
-            bpy.ops.object.select_all(action="DESELECT")
-            part.select_set(True)
-            bpy.context.view_layer.objects.active = part
-            bpy.ops.wm.stl_export(
-                filepath=os.path.join(parts_dir, "part%02d.stl" % i),
-                export_selected_objects=True, global_scale=1.0)
-        stats["parts_exported"] = stats["bodies"]
+        stats["parts_exported"] = pr.export_stl_per_body(
+            obj, os.path.join(room_dir, "parts"))
     elif args.stl:
-        bpy.ops.object.select_all(action="DESELECT")
-        obj.select_set(True)
-        bpy.context.view_layer.objects.active = obj
-        bpy.ops.wm.stl_export(filepath=os.path.join(room_dir, "room.stl"),
-                              export_selected_objects=True, global_scale=1.0)
+        pr.export_stl(os.path.join(room_dir, "room.stl"), [obj])
 
     with open(os.path.join(room_dir, "room.json"), "w") as fh:
         json.dump(stats, fh, indent=2, sort_keys=True)

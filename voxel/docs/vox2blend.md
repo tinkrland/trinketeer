@@ -348,6 +348,11 @@ Filtering once after the global dedupe makes it agree on all of them.
 `--stl` adds `room.stl` in millimetres; `--print-size 180` fits the longest axis to
 180 mm; `--min-voxel-mm` flags a voxel too small for the nozzle.
 
+The whole print side lives in `printable.py`, separate from the `.blend` path:
+`mesh_stats`, `print_blockers`, `add_base_plate`, `drop_to_floor`, `export_stl`,
+`export_stl_per_body`. `batch.py` imports it only when `--stl` is passed, so the
+render path has no print code in it at all.
+
 The honest result at 180 mm across the 10 rooms:
 
 * **Voxel size**: 8 of 10 land between 0.92 mm and 2.47 mm, which prints. Two fail
@@ -370,7 +375,8 @@ is only how the bodies sit on the bed.
 | file | role |
 |---|---|
 | `vox_stylize.py` | single file: parse, mesh, bevel, colour, save `.blend`, optional render |
-| `batch.py` | headless batch over a directory, `.blend` + manifest + zip, optional STL |
+| `batch.py` | headless batch over a directory, `.blend` + manifest + zip |
+| `printable.py` | print side, imported by `batch.py` only with `--stl`: mesh health, base plate, bed layout, STL |
 
 ```bash
 # one file

@@ -2,13 +2,15 @@
 
 `.vox` (MagicaVoxel / roomtaker output) to stylized Blender scenes, deterministically, headless.
 
-Two scripts, no Blender add-ons, no randomness, no booleans or remesh.
+Three scripts, no Blender add-ons, no randomness, no booleans or remesh. The
+`.blend` path never imports the print code.
 
 | path | what |
 |---|---|
 | `docs/vox2blend.md` | the design write-up: what the format holds, what "deterministic" can mean for `.blend`, the edge pass, the axis and palette traps |
 | `scripts/vox_stylize.py` | one `.vox` to one `.blend`: parse, lattice mesh, bevel, colour, save |
 | `scripts/batch.py` | headless batch over an export tree: `.blend` per room plus a manifest and a zip |
+| `scripts/printable.py` | the print side, kept out of the render path: mesh health, base plate, bed layout, STL |
 | `patches/roomtaker-tile-origin.patch` | one-hunk fix for tiled rooms in roomtaker (`write_vox` placed each tile at the 256 grid corner instead of its own bbox minimum) |
 
 ## Quick start
