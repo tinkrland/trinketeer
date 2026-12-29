@@ -72,12 +72,15 @@ def _norm_proto(v):
 
 
 def import_roomtaker():
-    """roomtaker.py sits in ../roomsdotxyz in the trinketeer layout, next to this
-    script when run from a roomtaker checkout, or on sys.path."""
+    """roomtaker.py sits in ../rooms.xyz in the trinketeer layout, next to this
+    script when run from a roomtaker checkout, or on sys.path. roomsdotxyz is
+    the old folder name, still accepted so existing checkouts keep working."""
     here = os.path.dirname(os.path.abspath(__file__))
     for cand in (here,
+                 os.path.join(here, "..", "rooms.xyz"),
                  os.path.join(here, "..", "roomsdotxyz"),
                  os.path.join(here, ".."),
+                 os.path.join(here, "..", "..", "rooms.xyz"),
                  os.path.join(here, "..", "..", "roomsdotxyz"),
                  os.path.join(here, "..", ".."),
                  os.getcwd()):
@@ -302,7 +305,7 @@ def convert(args, vox_path, out_dir, name):
         rt = import_roomtaker()
         if rt is None:
             print("  (roomtaker.py not found, so per-thing mode is off. It lives in "
-                  "roomsdotxyz/ on the rooms branch; using the merged room.vox)")
+                  "rooms.xyz/ on the rooms branch; using the merged room.vox)")
         else:
             return convert_things(args, room_dir, out_dir, name, rt,
                                   vox_path if os.path.isfile(vox_path) else None)

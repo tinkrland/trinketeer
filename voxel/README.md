@@ -32,7 +32,7 @@ findable, falling back to the merged `room.vox` otherwise.
 
 ### Where roomtaker.py lives
 
-`roomtaker.py` is in `roomsdotxyz/` on the **`rooms` branch**, not on `main`. So:
+`roomtaker.py` is in `rooms.xyz/` on the **`rooms` branch**, not on `main`. So:
 
 ```bash
 # merged room.vox only, works straight from main
@@ -44,7 +44,7 @@ git checkout main -- voxel
 blender -b --factory-startup -P voxel/scripts/batch.py -- out/ --zip
 ```
 
-`batch.py` looks for `roomtaker.py` next to itself, in `../roomsdotxyz`, and two
+`batch.py` looks for `roomtaker.py` next to itself, in `../rooms.xyz`, and two
 levels up, so a roomtaker checkout or the `rooms` branch both work unchanged.
 
 ## Determinism
