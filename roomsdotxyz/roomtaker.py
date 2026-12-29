@@ -520,10 +520,11 @@ def write_vox(voxels, out_path, max_dim=256):
         by_tile.setdefault(key, []).append((gx, gy, gz, c))
     for key in sorted(by_tile):
         tv = by_tile[key]
-        ox, oy, oz = key[0] * max_dim, key[1] * max_dim, key[2] * max_dim
         txs = [v[0] for v in tv]; tys = [v[1] for v in tv]; tzs = [v[2] for v in tv]
         tiles.append({
-            "origin": (ox, oy, oz),
+            # the tile's voxels are re-based to its own tight bbox, so the
+            # translate has to be that bbox's minimum, not the tile grid corner
+            "origin": (min(txs), min(tys), min(tzs)),
             "size": (max(txs) - min(txs) + 1, max(tys) - min(tys) + 1,
                      max(tzs) - min(tzs) + 1),
             "voxels": [(x - min(txs), y - min(tys), z - min(tzs), c)
